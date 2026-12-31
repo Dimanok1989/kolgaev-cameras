@@ -9,7 +9,8 @@ const env = loadEnv(dev?'development':'production',process.cwd(),'APP_')
 const api = env.APP_API_BASEURL?.replace(/\/+$/,'')
 if(!api)throw new Error('Не задан APP_API_BASEURL')
 const cameras = new URL(api+'/cameras').pathname
-const host = '127.0.0.1:5173'
+const port = Number(env.APP_PORT || 5173)
+const host = '127.0.0.1:'+port
 const origin = new URL(env.APP_ORIGIN || 'http://'+host)
 
 function clearSession(res){
@@ -104,4 +105,4 @@ const vite = dev
     })
   : null
 
-server.listen(5173,'127.0.0.1',()=>console.log('http://'+host))
+server.listen(port,'127.0.0.1',()=>console.log('http://'+host))
