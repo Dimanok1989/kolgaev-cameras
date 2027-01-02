@@ -1,6 +1,6 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useEffect,useEffectEvent,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Aperture,Cctv,Clock3,Maximize,Minimize,Volume2,VolumeX,LogOut,RefreshCw,LockKeyhole,ArrowRight,LoaderCircle,SlidersHorizontal} from 'lucide-react'
+import {Aperture,Cctv,Clock3,Maximize,Minimize,Volume2,VolumeX,LogOut,RefreshCw,LockKeyhole,ArrowRight,LoaderCircle,Settings} from 'lucide-react'
 import './style.css'
 
 const api=import.meta.env.APP_API_BASEURL.replace(/\/+$/,'')
@@ -13,19 +13,93 @@ function Clock(){
 
 const listPath=new URL(api+'/cameras').pathname
 
+function streamName(stream,key){
+  return stream.name?.trim()||key
+}
+
+function StreamPicker({camera,profile,onSelect}){
+  const [open,setOpen]=useState(false)
+  const picker=useRef(null)
+  const trigger=useRef(null)
+  useEffect(()=>{
+    if(!open)return
+    function dismiss(event){
+      if(!picker.current?.contains(event.target))setOpen(false)
+    }
+    document.addEventListener('pointerdown',dismiss)
+    document.addEventListener('focusin',dismiss)
+    return ()=>{
+      document.removeEventListener('pointerdown',dismiss)
+      document.removeEventListener('focusin',dismiss)
+    }
+  },[open])
+  function close(){
+    setOpen(false)
+    trigger.current.focus()
+  }
+  return <div className="quality" ref={picker} onKeyDown={event=>{
+    if(open&&event.key==='Escape'){
+      event.preventDefault()
+      close()
+    }
+  }}>
+    <button ref={trigger} title="Выбор потока" aria-expanded={open}
+      aria-label={camera.name+' · '+streamName(camera.streams[profile],profile)+' · '+camera.streams[profile].height+'p'} onClick={()=>setOpen(!open)}>
+      <Settings/><span aria-hidden="true">{camera.streams[profile].height}p</span>
+    </button>
+    {open&&<div className="streams">
+      {Object.entries(camera.streams).map(([key,stream])=>{
+        return stream&&<button key={key} aria-pressed={key===profile} onClick={()=>{
+          close()
+          onSelect(key)
+        }}>
+          <i/>{streamName(stream,key)}<small>{stream.width} × {stream.height}</small>
+        </button>
+      })}
+    </div>}
+  </div>
+}
+
 function Camera({camera}){
-  const [profile,choose]=useState(camera.streams.sub?'sub':'main')
+  const storageKey='camera.stream.'+camera.id
+  const [profile,choose]=useState(()=>{
+    try{
+      const saved=localStorage.getItem(storageKey)
+      if(saved&&Object.hasOwn(camera.streams,saved)&&camera.streams[saved])return saved
+    }catch{
+      // Browser privacy settings can block storage.
+    }
+    return camera.streams.sub?'sub':'main'
+  })
   const [muted,mute]=useState(true)
   const [status,setStatus]=useState('Подключение')
   const [attempt,retry]=useState(0)
-  const [full,expand]=useState(false)
+  const [profileBeforeFullscreen,saveProfile]=useState(null)
+  const full=profileBeforeFullscreen!==null
   const player=useRef(null)
   const stream=camera.streams[profile]
+  const change=useEffectEvent(()=>{
+    const entering=document.fullscreenElement===player.current
+    if(entering===full)return
+    const {main,sub}=camera.streams
+    const best=sub&&sub.width*sub.height>main.width*main.height?'sub':'main'
+    const next=entering?best:profileBeforeFullscreen
+    saveProfile(entering?profile:null)
+    if(next!==profile)reconnect(next)
+  })
   useEffect(()=>{
-    const change=()=>expand(document.fullscreenElement===player.current)
     document.addEventListener('fullscreenchange',change)
     return ()=>document.removeEventListener('fullscreenchange',change)
   },[])
+  function selectStream(next){
+    try{
+      localStorage.setItem(storageKey,next)
+    }catch{
+      // Keep switching available even when storage is disabled or full.
+    }
+    if(full)saveProfile(next)
+    if(next!==profile)reconnect(next)
+  }
   function reconnect(next){
     choose(next)
     mute(true)
@@ -59,13 +133,9 @@ function Camera({camera}){
     </div>
     <footer>
       <button disabled={!stream.audio} onClick={()=>mute(!muted)} title={!stream.audio?'Нет аудио':muted?'Включить звук':'Выключить звук'}>
-        {muted||!stream.audio?<VolumeX/>:<Volume2/>}<span>{!stream.audio?'Нет аудио':muted?'Звук выключен':'Звук включён'}</span>
+        {muted||!stream.audio?<VolumeX/>:<Volume2/>}
       </button>
-      <div className="quality"><SlidersHorizontal size={17}/>
-        <select aria-label={'Качество видео · '+camera.name} disabled={!camera.streams.sub} value={profile} onChange={e=>reconnect(e.target.value)}>
-          {Object.entries(camera.streams).map(([key,s])=>s&&<option value={key} key={key}>{key==='main'?'Основной':'Дополнительный'} · {s.width} × {s.height}</option>)}
-        </select>
-      </div>
+      <StreamPicker camera={camera} profile={profile} onSelect={selectStream}/>
       <button title={full?'Выйти из полноэкранного режима':'Во весь экран'} onClick={toggleFullscreen}>{full?<Minimize/>:<Maximize/>}</button>
     </footer>
   </article>
